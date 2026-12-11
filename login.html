@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#f5f8fc">
+    <meta name="description" content="Sign in to MediBot care operations.">
+    <title>Sign in | MediBot</title>
+    <link rel="stylesheet" href="./css/styles.css">
+    <link rel="stylesheet" href="./css/login.css">
+    <script type="module" src="./js/login.js"></script>
+  </head>
+  <body>
+    <main class="login-page">
+      <section class="login-panel" aria-labelledby="login-title">
+        <a class="brand login-brand" href="./login.html" aria-label="MediBot sign in">
+          <span class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 32 32" fill="none">
+              <path d="M16 5v22M5 16h22" stroke="currentColor" stroke-width="4" stroke-linecap="round"/>
+              <circle cx="16" cy="16" r="13" stroke="currentColor" stroke-width="2"/>
+            </svg>
+          </span>
+          <span class="brand-copy"><strong>MediBot</strong><small>Care operations</small></span>
+        </a>
+
+        <div class="login-card">
+          <div class="login-heading">
+            <p class="eyebrow">WELCOME BACK</p>
+            <h1 id="login-title">Sign in to your workspace</h1>
+            <p>Use your care team account to continue to MediBot.</p>
+          </div>
+
+          <p class="login-error" id="login-error" role="alert" aria-live="assertive" hidden></p>
+
+          <form id="login-form" method="post" action="./login.html">
+            <label class="login-field" for="login-email">
+              <span>Email address</span>
+              <input
+                id="login-email"
+                type="email"
+                autocomplete="username"
+                placeholder="name@carehome.org"
+                maxlength="255"
+                required
+              >
+            </label>
+
+            <label class="login-field" for="login-password">
+              <span>Password</span>
+              <span class="password-control">
+                <input
+                  id="login-password"
+                  type="password"
+                  autocomplete="current-password"
+                  required
+                >
+                <button
+                  class="password-toggle"
+                  id="password-toggle"
+                  type="button"
+                  aria-label="Show password"
+                  aria-pressed="false"
+                >Show</button>
+              </span>
+            </label>
+
+            <button class="button button-primary login-submit" id="login-submit" type="submit">
+              Sign in
+            </button>
+          </form>
+
+          <p class="login-support">Access is provided by your MediBot administrator.</p>
+        </div>
+        <p class="login-footer">Secure care team access</p>
+      </section>
+    </main>
+  </body>
+</html>

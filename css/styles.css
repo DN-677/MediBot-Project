@@ -31,6 +31,8 @@ button { font: inherit; }
 button:focus-visible, a:focus-visible { outline: 3px solid #8bb5ff; outline-offset: 3px; }
 
 .app-shell { min-height: 100vh; }
+.session-loading { display: grid; min-height: 100vh; place-items: center; padding: 24px; color: #78859b; font-size: 13px; }
+.session-loading[hidden] { display: none; }
 
 .sidebar {
   position: fixed;
@@ -40,6 +42,7 @@ button:focus-visible, a:focus-visible { outline: 3px solid #8bb5ff; outline-offs
   width: var(--sidebar-width);
   flex-direction: column;
   padding: 27px 16px 18px;
+  overflow-y: auto;
   background: var(--surface);
   border-right: 1px solid #edf0f5;
 }
@@ -88,8 +91,14 @@ button:focus-visible, a:focus-visible { outline: 3px solid #8bb5ff; outline-offs
 .care-home-card strong, .profile-copy strong { font-size: 12px; font-weight: 600; }
 .care-home-card small { color: var(--muted); font-size: 10px; }
 .profile { display: flex; align-items: center; gap: 10px; padding: 17px 5px 0; }
+.profile-copy { min-width: 0; }
+.profile-copy strong, .profile-copy small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.profile-logout { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 4px; padding: 6px 0 6px 5px; color: #78859b; background: transparent; border: 0; border-radius: 5px; cursor: pointer; font-size: 10px; font-weight: 600; }
+.profile-logout:hover { color: var(--blue-700); }
+.profile-logout:focus-visible { outline: 2px solid #8bb5ff; outline-offset: 2px; }
+.profile-logout:disabled { cursor: wait; opacity: .6; }
+.profile-logout svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .avatar { display: inline-grid; width: 34px; height: 34px; flex: 0 0 auto; place-items: center; color: #2764c8; background: #e7effe; border-radius: 50%; font-size: 11px; font-weight: 700; }
-.profile-menu-mark { margin-left: auto; color: #96a1b1; font-size: 13px; letter-spacing: 1px; }
 
 .main-content { min-height: 100vh; margin-left: var(--sidebar-width); }
 .topbar { position: sticky; top: 0; z-index: 10; display: flex; height: 68px; align-items: center; justify-content: space-between; padding: 0 42px; background: rgb(255 255 255 / 92%); border-bottom: 1px solid #edf0f5; backdrop-filter: blur(12px); }

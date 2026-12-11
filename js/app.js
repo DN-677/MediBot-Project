@@ -18,28 +18,53 @@ import {
   updateMedicationEventStatus,
   updateMedicationLists
 } from "./modules/medications.js";
+import { renderUserManagement } from "./modules/user-management.js";
+import { filterFaqPage, renderFaqPage } from "./modules/faq.js";
 import { archiveOrphanedMedicationEvents, prepareMedicationData } from "./services/medication-data.js";
+import {
+  changeUserRole,
+  createUser,
+  deactivateUser,
+  getCurrentUser,
+  listUsers,
+  logOut
+} from "./services/auth.js";
 import { loadData, saveData } from "./services/storage.js";
 import { confirmAction, showToast } from "./utils/ui.js";
 
+const appShell = document.querySelector("#app-shell");
+const sessionLoading = document.querySelector("#session-loading");
 const viewRoot = document.querySelector("#view-root");
 const pageTitle = document.querySelector("#page-title");
 const pageContent = document.querySelector("#page-content");
 const nav = document.querySelector("#primary-nav");
 const sidebar = document.querySelector("#app-sidebar");
 const menuButton = document.querySelector("#mobile-menu-button");
+const logoutButton = document.querySelector("#logout-button");
+const userManagementNav = document.querySelector("#user-management-nav");
 const pageLabels = {
   dashboard: "Dashboard",
   patients: "Patients",
   medications: "Medications",
+  faq: "FAQ",
+  users: "User management",
   navigation: "Robot navigation",
   monitoring: "Live monitoring",
   history: "Delivery history",
   settings: "Settings"
 };
 let currentView = "dashboard";
+let currentUser;
 let data;
 const patientState = { search: "", medicationStatus: "all" };
+const userManagementState = {
+  users: [],
+  loaded: false,
+  loading: false,
+  busy: false,
+  error: "",
+  notice: ""
+};
 const medicationState = {
   tab: "catalog",
   search: { catalog: "", assignments: "", history: "" },
@@ -59,6 +84,10 @@ function renderPlaceholder(view) {
 }
 
 function renderView(view) {
+  if (view === "users" && currentUser?.role !== "administrator") {
+    showToast("User management is available to administrators only.", "error");
+    return;
+  }
   currentView = view;
   pageTitle.textContent = pageLabels[view];
   if (view === "dashboard") viewRoot.innerHTML = renderDashboard(data);
@@ -67,6 +96,14 @@ function renderView(view) {
     updatePatientList(viewRoot, data, patientState);
   } else if (view === "medications") {
     viewRoot.innerHTML = renderMedicationManagement(data, medicationState);
+  } else if (view === "users") {
+    viewRoot.innerHTML = renderUserManagement(userManagementState, currentUser.id);
+    if (!userManagementState.loaded && !userManagementState.loading) {
+      void loadUserAccounts();
+    }
+  } else if (view === "faq") {
+    viewRoot.innerHTML = renderFaqPage();
+    filterFaqPage(viewRoot, "");
   } else viewRoot.innerHTML = renderPlaceholder(view);
   nav.querySelectorAll("[data-view]").forEach((item) => {
     const active = item.dataset.view === view;
@@ -79,24 +116,119 @@ function renderView(view) {
   menuButton.setAttribute("aria-expanded", "false");
 }
 
+function renderUserManagementView() {
+  if (currentView === "users") {
+    viewRoot.innerHTML = renderUserManagement(userManagementState, currentUser.id);
+  }
+}
+
+async function loadUserAccounts() {
+  if (userManagementState.loading) return;
+  userManagementState.loading = true;
+  userManagementState.error = "";
+  renderUserManagementView();
+  try {
+    userManagementState.users = await listUsers();
+    userManagementState.loaded = true;
+  } catch (error) {
+    if (error.status === 401) {
+      window.location.replace("./login.html");
+      return;
+    }
+    userManagementState.error = error.message || "Accounts could not be loaded.";
+  } finally {
+    userManagementState.loading = false;
+    renderUserManagementView();
+  }
+}
+
+function showUserManagementError(error) {
+  if (error.status === 401) {
+    window.location.replace("./login.html");
+    return;
+  }
+  userManagementState.error = error.message || "The account could not be updated.";
+  userManagementState.notice = "";
+}
+
 function showToday() {
   document.querySelector("#today-label").textContent = new Intl.DateTimeFormat(undefined, {
     weekday: "short", month: "short", day: "numeric"
   }).format(new Date());
 }
 
-try {
-  const loadedData = loadData();
-  const preparedMedicationData = prepareMedicationData(loadedData);
-  data = preparedMedicationData.data;
-  if (preparedMedicationData.changed) saveData(data);
-} catch (error) {
-  document.querySelector("#page-content").innerHTML = `<section class="placeholder-view"><h2>Unable to start MediBot</h2><p>${error.message}</p></section>`;
-  throw error;
+function displayUserProfile(user) {
+  const roleLabels = {
+    administrator: "Administrator",
+    healthcare_worker: "Healthcare worker",
+    viewer: "Viewer"
+  };
+  const name = typeof user.name === "string" && user.name.trim()
+    ? user.name.trim()
+    : "MediBot user";
+  const initials = name
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((part) => part[0])
+    .join("")
+    .toUpperCase() || "MB";
+  const careHome = user.care_home?.name || "Care home";
+
+  document.querySelector("#user-name").textContent = name;
+  document.querySelector("#user-role").textContent = roleLabels[user.role] || "Care team";
+  document.querySelector("#user-avatar").textContent = initials;
+  document.querySelector("#user-avatar-header").textContent = initials;
+  document.querySelector("#greeting-name").textContent = name;
+  document.querySelector("#care-home-sidebar").textContent = careHome;
+  document.querySelector("#care-home-heading").textContent = `${careHome} CARE HOME`;
+  userManagementNav.hidden = user.role !== "administrator";
 }
 
-showToday();
-renderView("dashboard");
+function showStartupError(error) {
+  const section = document.createElement("section");
+  section.className = "placeholder-view";
+  const heading = document.createElement("h2");
+  heading.textContent = "Unable to start MediBot";
+  const message = document.createElement("p");
+  message.textContent = error.message || "MediBot data could not be loaded.";
+  section.append(heading, message);
+  pageContent.replaceChildren(section);
+  sessionLoading.hidden = true;
+  appShell.hidden = false;
+}
+
+async function initializeApp() {
+  let user;
+  try {
+    user = await getCurrentUser();
+  } catch {
+    window.location.replace("./login.html");
+    return;
+  }
+  if (!user) {
+    window.location.replace("./login.html");
+    return;
+  }
+
+  currentUser = user;
+  displayUserProfile(user);
+  try {
+    const loadedData = loadData();
+    const preparedMedicationData = prepareMedicationData(loadedData);
+    data = preparedMedicationData.data;
+    if (preparedMedicationData.changed) saveData(data);
+  } catch (error) {
+    showStartupError(error);
+    return;
+  }
+
+  sessionLoading.hidden = true;
+  appShell.hidden = false;
+  showToday();
+  renderView("dashboard");
+}
+
+initializeApp();
 
 nav.addEventListener("click", (event) => {
   const item = event.target.closest("[data-view]");
@@ -106,6 +238,108 @@ nav.addEventListener("click", (event) => {
 viewRoot.addEventListener("click", (event) => {
   const button = event.target.closest("[data-navigate]");
   if (button) renderView(button.dataset.navigate);
+});
+
+viewRoot.addEventListener("submit", async (event) => {
+  if (currentView !== "users" || event.target.id !== "user-create-form") return;
+  event.preventDefault();
+  if (!event.target.reportValidity()) return;
+
+  const form = event.target;
+  const passwordInput = form.querySelector('[name="password"]');
+  const newUser = {
+    name: form.elements.name.value.trim(),
+    email: form.elements.email.value.trim(),
+    password: passwordInput.value,
+    role: form.elements.role.value
+  };
+  passwordInput.value = "";
+  form.querySelectorAll("input, select, button").forEach((control) => {
+    control.disabled = true;
+  });
+  userManagementState.busy = true;
+  userManagementState.error = "";
+  userManagementState.notice = "";
+
+  try {
+    const response = await createUser(newUser);
+    if (!response.user) throw new Error("The server did not return the created account.");
+    userManagementState.users = [...userManagementState.users, response.user]
+      .sort((first, second) => first.name.localeCompare(second.name));
+    userManagementState.notice = `Account created for ${response.user.name}.`;
+    form.reset();
+  } catch (error) {
+    showUserManagementError(error);
+  } finally {
+    passwordInput.value = "";
+    userManagementState.busy = false;
+    renderUserManagementView();
+  }
+});
+
+viewRoot.addEventListener("change", async (event) => {
+  if (currentView !== "users") return;
+  const select = event.target.closest("[data-user-role]");
+  if (!select) return;
+
+  userManagementState.busy = true;
+  userManagementState.error = "";
+  userManagementState.notice = "";
+  renderUserManagementView();
+  try {
+    const response = await changeUserRole(select.dataset.userId, select.value);
+    if (!response.user) throw new Error("The server did not return the updated account.");
+    userManagementState.users = userManagementState.users.map((user) =>
+      user.id === response.user.id ? response.user : user
+    );
+    userManagementState.notice = `${response.user.name}'s role was updated.`;
+
+    if (response.user.id === currentUser.id && response.user.role !== "administrator") {
+      currentUser = response.user;
+      displayUserProfile(currentUser);
+      renderView("dashboard");
+      showToast("Your role was updated. User management is no longer available.", "success");
+      return;
+    }
+  } catch (error) {
+    showUserManagementError(error);
+  } finally {
+    userManagementState.busy = false;
+    renderUserManagementView();
+  }
+});
+
+viewRoot.addEventListener("click", async (event) => {
+  if (currentView !== "users") return;
+  const button = event.target.closest("[data-deactivate-user]");
+  if (!button) return;
+  const user = userManagementState.users.find((item) => item.id === button.dataset.userId);
+  if (!user || user.id === currentUser.id || !user.is_active) return;
+
+  const confirmed = await confirmAction({
+    title: "Deactivate account?",
+    message: `${user.name} will no longer be able to sign in. Existing records will be retained.`,
+    confirmLabel: "Deactivate account"
+  });
+  if (!confirmed) return;
+
+  userManagementState.busy = true;
+  userManagementState.error = "";
+  userManagementState.notice = "";
+  renderUserManagementView();
+  try {
+    const response = await deactivateUser(user.id);
+    if (!response.user) throw new Error("The server did not return the updated account.");
+    userManagementState.users = userManagementState.users.map((item) =>
+      item.id === response.user.id ? response.user : item
+    );
+    userManagementState.notice = `${response.user.name}'s account was deactivated.`;
+  } catch (error) {
+    showUserManagementError(error);
+  } finally {
+    userManagementState.busy = false;
+    renderUserManagementView();
+  }
 });
 
 viewRoot.addEventListener("click", async (event) => {
@@ -154,6 +388,10 @@ viewRoot.addEventListener("click", async (event) => {
 });
 
 viewRoot.addEventListener("input", (event) => {
+  if (currentView === "faq" && event.target.id === "faq-search") {
+    filterFaqPage(viewRoot, event.target.value);
+    return;
+  }
   if (currentView !== "patients" || event.target.id !== "patient-search") return;
   patientState.search = event.target.value;
   updatePatientList(viewRoot, data, patientState);
@@ -377,6 +615,18 @@ document.querySelector("#refresh-dashboard").addEventListener("click", () => {
   else {
     viewRoot.innerHTML = renderDashboard(data);
     showToast("Dashboard overview is up to date.", "success");
+  }
+});
+
+logoutButton.addEventListener("click", async () => {
+  logoutButton.disabled = true;
+  try {
+    await logOut();
+    window.location.replace("./login.html");
+  } catch (error) {
+    showToast(error.message || "Unable to log out. Please try again.", "error");
+  } finally {
+    logoutButton.disabled = false;
   }
 });
 
