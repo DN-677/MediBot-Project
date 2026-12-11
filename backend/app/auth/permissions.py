@@ -20,7 +20,9 @@ ROLE_PERMISSIONS = {
             "dose_schedules:read",
             "dose_schedules:write",
             "medication_events:read",
+            "medication_events:write",
             "deliveries:read",
+            "deliveries:write",
             "activity_logs:read",
         }
     ),
@@ -36,7 +38,9 @@ ROLE_PERMISSIONS = {
             "dose_schedules:read",
             "dose_schedules:write",
             "medication_events:read",
+            "medication_events:write",
             "deliveries:read",
+            "deliveries:write",
             "activity_logs:read",
         }
     ),

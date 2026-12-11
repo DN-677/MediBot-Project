@@ -1,10 +1,10 @@
 # MediBot
 
-MediBot is a desktop-first medication management and distribution dashboard concept for old age homes. This frontend currently uses demonstration data and browser LocalStorage; it does not communicate with an ESP32 or other hardware.
+MediBot is a local-first medication management prototype for old-age homes. Its HTML/CSS/JavaScript frontend uses the local Flask backend and SQLite database for shared care records. No cloud hosting or external service is required for local use. It does not communicate with an ESP32 or other physical robot.
 
 ## Current stage
 
-The application includes the responsive shell and dashboard, Patient Management CRUD with search and filtering, Medication Management for the shared medicine catalog, patient-specific plans, schedules, and caretaker-recorded medication history, and a searchable FAQ for all authenticated roles. Patient and medication records still use LocalStorage; login, session restoration, logout, and administrator-only user management use the Flask API. Delivery status updates are not confirmed by robot hardware.
+The application includes the responsive shell and dashboard, Patient Management, Medication Management, delivery history, and a searchable FAQ. Patient, medicine, medication-plan, dose-schedule, medication-event, and delivery data are loaded from the local Flask API; permitted changes use the shared SQLite database. Delivery and medication-event status updates are care-team records, not robot confirmations. Robot information remains clearly labeled demonstration data.
 
 ## Run locally
 
@@ -23,7 +23,7 @@ Opening `index.html` directly may prevent JavaScript modules from loading in som
 
 ## Run the backend locally
 
-The Flask backend is in `backend/`. It uses SQLite by default for local development. The static frontend connects to the API for login, logout, session restoration, and administrator user management; patient and medication records remain in LocalStorage demo data.
+The Flask backend is in `backend/`. It uses SQLite by default for local development. The frontend connects to the API for authentication, administrator user management, and care-home-scoped patient, medicine, medication-plan, medication-event, and delivery data.
 
 From the repository root, activate the existing virtual environment, install backend dependencies, and configure local CORS:
 
@@ -40,7 +40,15 @@ Start the Flask development server on its local port:
 python -m flask --app wsgi run --host 127.0.0.1 --port 5000 --debug
 ```
 
-The health endpoint is available at `http://127.0.0.1:5000/api/health`. It returns HTTP 200 when the API and configured database are reachable. Flask-Migrate is configured for future schema changes. The model migrations have not been generated or applied yet.
+The health endpoint is available at `http://127.0.0.1:5000/api/health`. It returns HTTP 200 when the API and configured database are reachable. The initial Flask-Migrate schema has been applied to the local SQLite database. After generating future migrations, apply them with `python -m flask --app wsgi db upgrade` from the backend directory.
+
+To add fictional demonstration records to the already-existing Homely care home, run this command from the `backend` directory after the schema is initialized:
+
+```powershell
+python -m flask --app wsgi seed-demo-data
+```
+
+The command is add-only and idempotent. It never creates a care home or user, changes existing accounts, or overwrites existing records. It creates fictional Indian patient profiles, generic medicine catalogue entries, plans and dose schedules, medication events, deliveries, and a demo activity entry. Medication instructions explicitly say they are not prescriptions and must not be administered. Medication-event `Delivered` and delivery `Completed` values are illustrative records only; confirmation fields remain empty, and no robot action occurs. The command is never run automatically.
 
 In a second terminal at the repository root, start the frontend using the exact origin allowed by local CORS:
 
@@ -54,6 +62,8 @@ The authentication API provides `POST /api/auth/login`, `POST /api/auth/logout`,
 
 Role checks are enforced by reusable backend permission decorators. Administrators can manage same-home user accounts; healthcare workers can manage care records but not accounts; viewers have read-only permissions. The administrator-only User Management view uses `GET/POST /api/users`, `PATCH /api/users/<id>/role`, and `POST /api/users/<id>/deactivate`. Login attempts are limited to five per minute per normalized email; production stores limits in shared Redis.
 
+The authenticated care-domain API provides `GET/POST /api/patients`, `GET/PATCH /api/patients/<id>`, and `POST /api/patients/<id>/deactivate`; the same method pattern applies to `/api/medicines` and `/api/medication-plans`. Medication plans accept nested `dose_schedules`. Medication events support `GET/POST /api/medication-events`, `GET /api/medication-events/<id>`, and `PATCH /api/medication-events/<id>/status`. Deliveries support `GET/POST /api/deliveries`, `GET /api/deliveries/<id>`, and `PATCH /api/deliveries/<id>/status`. The interactive API creates a Scheduled delivery only for an existing Scheduled or Pending event; the demo seeder also adds labeled historical sample statuses. Schedules are not automatically expanded into events; care-team members record events explicitly. Administrators and healthcare workers can perform permitted writes; viewers can read patients, medicines, plans, and deliveries, while medication-event history is limited to roles granted that permission. All records are scoped to the signed-in user's care home. Updating a delivery never changes its linked medication-event status or sets a confirmation method.
+
 Create the first administrator interactively, after the database schema has been provisioned:
 
 ```powershell
@@ -61,41 +71,53 @@ cd backend
 python -m flask --app wsgi create-initial-admin
 ```
 
-The command prompts for the care-home name and slug, administrator name and email, and a password (hidden input with confirmation). It creates the care home if necessary, hashes the password, and refuses to run once any user account exists. There is no public registration endpoint. Since migrations have not yet been created, this command will work only after a later migration/setup step has created the database tables.
+The command prompts for the care-home name and slug, administrator name and email, and a password (hidden input with confirmation). It creates the care home if necessary, hashes the password, and refuses to run once any user account exists. There is no public registration endpoint. Run the initial migration before using this setup command.
 
 For production, set `APP_ENV=production` and provide `DATABASE_URL`, a random `SECRET_KEY` of at least 32 characters, `CORS_ALLOWED_ORIGINS` containing only HTTPS frontend origins, and `RATELIMIT_STORAGE_URI` pointing to a shared Redis service (`redis://` or `rediss://`). Production startup fails if these authentication security settings are missing. Never commit secrets, credentials, or real patient information.
 
 ## Data and privacy
 
-The first visit seeds the browser's LocalStorage with fictional demonstration records. Data stays in that browser and can be cleared through the browser's site-data settings. Do not enter real resident or medical information.
+The application no longer reads or writes patient, medicine, plan, event, or delivery records in LocalStorage. Any pre-existing `medibot-data-v1` browser value is left untouched and is not imported automatically, to avoid data loss or duplicate records. The original LocalStorage demo data is still available only in the browser where it was created; no migration/import tool is provided. Robot dashboard values remain fictional demonstration data. Do not enter real resident or medical information.
 
 ## Project structure
 
 ```text
 MediBot/
 ├── index.html
+├── login.html
 ├── README.md
-├── assets/
 ├── css/
 │   ├── styles.css
 │   ├── components.css
 │   ├── patients.css
-│   └── medications.css
+│   ├── medications.css
+│   ├── users.css
+│   ├── faq.css
+│   └── login.css
 └── js/
     ├── app.js
+    ├── login.js
     ├── data/
     │   └── demo-data.js
     ├── modules/
     │   ├── dashboard.js
     │   ├── patients.js
-    │   └── medications.js
+    │   ├── medications.js
+    │   ├── deliveries.js
+    │   ├── user-management.js
+    │   └── faq.js
     ├── services/
-    │   ├── storage.js
-    │   └── medication-data.js
+    │   ├── api.js
+    │   ├── api-config.js
+    │   ├── auth.js
+    │   ├── care-api.js
+    │   ├── care-data.js
+    │   ├── storage.js (legacy data preserved, not used by the app)
+    │   └── medication-data.js (legacy data helpers, not used by the app)
     └── utils/
         └── ui.js
 ```
 
 ## Planned modules
 
-Interactive robot navigation and movement simulation, live monitoring, delivery history, and settings will be added in subsequent implementation stages.
+Interactive robot navigation, live hardware monitoring, and settings remain planned features. The application does not control physical robot hardware or generate medication events automatically from schedules. Care-team members can explicitly record medication events and create delivery records from eligible events; resulting statuses remain records, not proof of physical delivery.

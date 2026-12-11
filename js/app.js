@@ -1,26 +1,54 @@
 import { renderDashboard } from "./modules/dashboard.js";
 import {
-  createPatientRecord,
   openPatientForm,
-  removePatient,
+  readPatientForm,
   renderPatientManagement,
   updatePatientList
 } from "./modules/patients.js";
 import {
   addDoseScheduleRow,
-  createMedicineRecord,
-  createMedicationAssignment,
-  deleteMedicineRecord,
-  deleteMedicationAssignment,
   openAssignmentForm,
   openMedicineForm,
+  openMedicationEventForm,
+  readMedicineForm,
+  readMedicationEventForm,
+  readMedicationPlanForm,
   renderMedicationManagement,
-  updateMedicationEventStatus,
+  updateMedicationEventScheduleOptions,
   updateMedicationLists
 } from "./modules/medications.js";
+import {
+  openDeliveryForm,
+  readDeliveryForm,
+  renderDeliveryManagement,
+  updateDeliveryList,
+  updateDeliveryTime
+} from "./modules/deliveries.js";
 import { renderUserManagement } from "./modules/user-management.js";
 import { filterFaqPage, renderFaqPage } from "./modules/faq.js";
-import { archiveOrphanedMedicationEvents, prepareMedicationData } from "./services/medication-data.js";
+import {
+  createMedicationPlan,
+  createMedicationEvent,
+  createDelivery,
+  createMedicine,
+  createPatient,
+  deactivateMedicationPlan,
+  deactivateMedicine,
+  deactivatePatient,
+  updateDeliveryStatus,
+  updateMedicationEventStatus,
+  updateMedicationPlan,
+  updateMedicine,
+  updatePatient
+} from "./services/care-api.js";
+import {
+  loadCareData,
+  mapDelivery,
+  mapMedicationEvent,
+  mapMedicationPlan,
+  mapMedicine,
+  mapPatient
+} from "./services/care-data.js";
 import {
   changeUserRole,
   createUser,
@@ -29,7 +57,6 @@ import {
   listUsers,
   logOut
 } from "./services/auth.js";
-import { loadData, saveData } from "./services/storage.js";
 import { confirmAction, showToast } from "./utils/ui.js";
 
 const appShell = document.querySelector("#app-shell");
@@ -42,6 +69,7 @@ const sidebar = document.querySelector("#app-sidebar");
 const menuButton = document.querySelector("#mobile-menu-button");
 const logoutButton = document.querySelector("#logout-button");
 const userManagementNav = document.querySelector("#user-management-nav");
+const refreshButton = document.querySelector("#refresh-dashboard");
 const pageLabels = {
   dashboard: "Dashboard",
   patients: "Patients",
@@ -70,6 +98,11 @@ const medicationState = {
   search: { catalog: "", assignments: "", history: "" },
   filters: { patientId: "all", catalogId: "all", status: "all" }
 };
+const deliveryState = { search: "", status: "all" };
+
+function canManageRecords() {
+  return currentUser?.role === "administrator" || currentUser?.role === "healthcare_worker";
+}
 
 function renderPlaceholder(view) {
   const descriptions = {
@@ -77,7 +110,6 @@ function renderPlaceholder(view) {
     medications: "Medication Management is available for catalog records, patient assignments, and caretaker-recorded schedules.",
     navigation: "The interactive care-home map, predefined routes, junctions, and patient stations will be added in the Robot Navigation stage.",
     monitoring: "Live-style robot location and delivery progress simulation will be added in the Robot Monitoring stage.",
-    history: "Searchable delivery records and delivery status tracking will be added in the Delivery History stage.",
     settings: "Application preferences and robot simulation settings will be added in the Settings stage."
   };
   return `<section class="placeholder-view"><h2>${pageLabels[view]} is coming next</h2><p>${descriptions[view]}</p></section>`;
@@ -92,10 +124,12 @@ function renderView(view) {
   pageTitle.textContent = pageLabels[view];
   if (view === "dashboard") viewRoot.innerHTML = renderDashboard(data);
   else if (view === "patients") {
-    viewRoot.innerHTML = renderPatientManagement(data, patientState);
-    updatePatientList(viewRoot, data, patientState);
+    viewRoot.innerHTML = renderPatientManagement(data, patientState, currentUser.role);
+    updatePatientList(viewRoot, data, patientState, currentUser.role);
   } else if (view === "medications") {
-    viewRoot.innerHTML = renderMedicationManagement(data, medicationState);
+    viewRoot.innerHTML = renderMedicationManagement(data, medicationState, currentUser.role);
+  } else if (view === "history") {
+    viewRoot.innerHTML = renderDeliveryManagement(data, deliveryState, currentUser.role);
   } else if (view === "users") {
     viewRoot.innerHTML = renderUserManagement(userManagementState, currentUser.id);
     if (!userManagementState.loaded && !userManagementState.loading) {
@@ -191,8 +225,13 @@ function showStartupError(error) {
   heading.textContent = "Unable to start MediBot";
   const message = document.createElement("p");
   message.textContent = error.message || "MediBot data could not be loaded.";
-  section.append(heading, message);
-  pageContent.replaceChildren(section);
+  const retry = document.createElement("button");
+  retry.className = "button button-primary";
+  retry.type = "button";
+  retry.id = "retry-data-load";
+  retry.textContent = "Retry";
+  section.append(heading, message, retry);
+  viewRoot.replaceChildren(section);
   sessionLoading.hidden = true;
   appShell.hidden = false;
 }
@@ -201,8 +240,8 @@ async function initializeApp() {
   let user;
   try {
     user = await getCurrentUser();
-  } catch {
-    window.location.replace("./login.html");
+  } catch (error) {
+    showStartupError(error);
     return;
   }
   if (!user) {
@@ -213,10 +252,7 @@ async function initializeApp() {
   currentUser = user;
   displayUserProfile(user);
   try {
-    const loadedData = loadData();
-    const preparedMedicationData = prepareMedicationData(loadedData);
-    data = preparedMedicationData.data;
-    if (preparedMedicationData.changed) saveData(data);
+    data = await loadCareData(user.role);
   } catch (error) {
     showStartupError(error);
     return;
@@ -230,6 +266,49 @@ async function initializeApp() {
 
 initializeApp();
 
+function replaceRecord(records, record) {
+  const existing = records.some((item) => item.id === record.id);
+  return existing
+    ? records.map((item) => item.id === record.id ? record : item)
+    : [record, ...records];
+}
+
+function setFormBusy(form, busy, busyLabel) {
+  form.dataset.busy = String(busy);
+  const controls = form.querySelectorAll("input, select, textarea, button");
+  controls.forEach((control) => {
+    control.disabled = busy;
+  });
+  const submitButton = form.querySelector('[type="submit"]');
+  if (!submitButton) return;
+  if (busy) {
+    submitButton.dataset.idleLabel = submitButton.textContent;
+    submitButton.textContent = busyLabel;
+  } else if (submitButton.dataset.idleLabel) {
+    submitButton.textContent = submitButton.dataset.idleLabel;
+    delete submitButton.dataset.idleLabel;
+  }
+}
+
+viewRoot.addEventListener("click", async (event) => {
+  if (event.target.closest("#retry-data-load")) {
+    const retryButton = event.target.closest("#retry-data-load");
+    if (!currentUser) {
+      window.location.reload();
+      return;
+    }
+    retryButton.disabled = true;
+    try {
+      data = await loadCareData(currentUser.role);
+      renderView(currentView);
+    } catch (error) {
+      showStartupError(error);
+      showToast(error.message || "Shared records could not be loaded.", "error");
+    }
+    return;
+  }
+});
+
 nav.addEventListener("click", (event) => {
   const item = event.target.closest("[data-view]");
   if (item) renderView(item.dataset.view);
@@ -240,12 +319,28 @@ viewRoot.addEventListener("click", (event) => {
   if (button) renderView(button.dataset.navigate);
 });
 
+viewRoot.addEventListener("click", (event) => {
+  if (currentView !== "history") return;
+  const closeButton = event.target.closest("[data-close-delivery-dialog]");
+  if (closeButton) {
+    viewRoot.querySelector("#delivery-dialog")?.close();
+    return;
+  }
+  const button = event.target.closest("[data-delivery-action='add']");
+  if (!button || !canManageRecords()) return;
+  if (!openDeliveryForm(viewRoot, data)) {
+    showToast("Create an eligible Scheduled or Pending medication event first.", "warning");
+  }
+});
+
 viewRoot.addEventListener("submit", async (event) => {
   if (currentView !== "users" || event.target.id !== "user-create-form") return;
   event.preventDefault();
+  if (event.target.dataset.busy === "true") return;
   if (!event.target.reportValidity()) return;
 
   const form = event.target;
+  form.dataset.busy = "true";
   const passwordInput = form.querySelector('[name="password"]');
   const newUser = {
     name: form.elements.name.value.trim(),
@@ -272,13 +367,14 @@ viewRoot.addEventListener("submit", async (event) => {
     showUserManagementError(error);
   } finally {
     passwordInput.value = "";
+    delete form.dataset.busy;
     userManagementState.busy = false;
     renderUserManagementView();
   }
 });
 
 viewRoot.addEventListener("change", async (event) => {
-  if (currentView !== "users") return;
+  if (currentView !== "users" || userManagementState.busy) return;
   const select = event.target.closest("[data-user-role]");
   if (!select) return;
 
@@ -296,7 +392,13 @@ viewRoot.addEventListener("change", async (event) => {
 
     if (response.user.id === currentUser.id && response.user.role !== "administrator") {
       currentUser = response.user;
+      data.medicationEvents = [];
       displayUserProfile(currentUser);
+      try {
+        data = await loadCareData(currentUser.role);
+      } catch (error) {
+        showToast(error.message || "Some shared records could not be refreshed after the role change.", "error");
+      }
       renderView("dashboard");
       showToast("Your role was updated. User management is no longer available.", "success");
       return;
@@ -352,6 +454,7 @@ viewRoot.addEventListener("click", async (event) => {
     return;
   }
   if (button.dataset.patientAction === "add") {
+    if (!canManageRecords()) return;
     openPatientForm(viewRoot);
     return;
   }
@@ -362,28 +465,29 @@ viewRoot.addEventListener("click", async (event) => {
     return;
   }
   if (button.dataset.patientAction === "edit") {
+    if (!canManageRecords() || !patient.isActive) return;
     openPatientForm(viewRoot, patient);
     return;
   }
-  if (button.dataset.patientAction !== "delete") return;
+  if (button.dataset.patientAction !== "deactivate" || !canManageRecords() || !patient.isActive) return;
 
   try {
     const confirmed = await confirmAction({
-      title: "Delete patient record?",
-      message: `Delete ${patient.name}? Their linked demonstration medications and delivery records will also be removed.`,
-      confirmLabel: "Delete patient"
+      title: "Deactivate patient record?",
+      message: `${patient.name}'s profile will be marked inactive. Medication plans, history, and delivery records will be retained.`,
+      confirmLabel: "Deactivate patient"
     });
     if (!confirmed) return;
 
-    const nextData = archiveOrphanedMedicationEvents(removePatient(data, patient.id));
-    saveData(nextData);
-    data = nextData;
+    button.disabled = true;
+    const updatedPatient = mapPatient(await deactivatePatient(patient.id));
+    data.patients = replaceRecord(data.patients, updatedPatient);
     if (medicationState.filters.patientId === patient.id) medicationState.filters.patientId = "all";
     renderView("patients");
-    showToast(`${patient.name}'s patient record was deleted.`, "success");
+    showToast(`${patient.name}'s patient record was deactivated.`, "success");
   } catch (error) {
-    console.error("Unable to delete patient.", error);
-    showToast(error.message || "Patient could not be deleted. Please try again.", "error");
+    button.disabled = false;
+    showToast(error.message || "Patient could not be deactivated. Please try again.", "error");
   }
 });
 
@@ -394,31 +498,37 @@ viewRoot.addEventListener("input", (event) => {
   }
   if (currentView !== "patients" || event.target.id !== "patient-search") return;
   patientState.search = event.target.value;
-  updatePatientList(viewRoot, data, patientState);
+  updatePatientList(viewRoot, data, patientState, currentUser.role);
 });
 
 viewRoot.addEventListener("change", (event) => {
   if (currentView !== "patients" || event.target.id !== "patient-status-filter") return;
   patientState.medicationStatus = event.target.value;
-  updatePatientList(viewRoot, data, patientState);
+  updatePatientList(viewRoot, data, patientState, currentUser.role);
 });
 
-viewRoot.addEventListener("submit", (event) => {
+viewRoot.addEventListener("submit", async (event) => {
   if (currentView !== "patients" || event.target.id !== "patient-form") return;
   event.preventDefault();
-  if (!event.target.reportValidity()) return;
-
+  if (!canManageRecords() || event.target.dataset.busy === "true" ||
+      !event.target.reportValidity()) return;
+  const form = event.target;
+  const patientId = viewRoot.querySelector("#patient-dialog").dataset.patientId || null;
+  let payload;
   try {
-    const patientId = viewRoot.querySelector("#patient-dialog").dataset.patientId || null;
-    const nextData = createPatientRecord(event.target, data, patientId);
-    const patient = nextData.patients.find((item) => item.id === (patientId || nextData.patients[0].id));
-    saveData(nextData);
-    data = nextData;
+    payload = readPatientForm(form);
+    setFormBusy(form, true, "Saving…");
+    const response = patientId
+      ? await updatePatient(patientId, payload)
+      : await createPatient(payload);
+    const patient = mapPatient(response);
+    data.patients = replaceRecord(data.patients, patient);
     renderView("patients");
     showToast(patientId ? `${patient.name}'s details were updated.` : `${patient.name} was added to the patient directory.`, "success");
   } catch (error) {
-    console.error("Unable to save patient record.", error);
     showToast(error.message || "Patient details could not be saved. Please try again.", "error");
+  } finally {
+    setFormBusy(form, false);
   }
 });
 
@@ -428,12 +538,20 @@ viewRoot.addEventListener("click", async (event) => {
   if (!button) return;
 
   if (button.dataset.medTab) {
+    if (button.dataset.medTab === "history" && currentUser.role === "viewer") return;
     medicationState.tab = button.dataset.medTab;
     renderView("medications");
     return;
   }
   if (button.hasAttribute("data-close-medication-dialog")) {
     button.closest("dialog").close();
+    return;
+  }
+  if (button.dataset.medAction === "add-medication-event") {
+    if (!canManageRecords()) return;
+    if (!openMedicationEventForm(viewRoot, data)) {
+      showToast("Create an active medication plan before recording an event.", "warning");
+    }
     return;
   }
   if (button.hasAttribute("data-add-dose")) {
@@ -445,12 +563,14 @@ viewRoot.addEventListener("click", async (event) => {
     return;
   }
 
+  if (!canManageRecords()) return;
   if (button.dataset.medAction === "add-medicine") {
     openMedicineForm(viewRoot);
     return;
   }
   if (button.dataset.medAction === "add-assignment") {
-    if (!data.patients.length || !data.medicineCatalog.length) {
+    if (!data.patients.some((patient) => patient.isActive) ||
+        !data.medicineCatalog.some((medicine) => medicine.isActive)) {
       showToast("Add at least one patient and one medicine before creating a medication plan.", "warning");
       return;
     }
@@ -459,7 +579,7 @@ viewRoot.addEventListener("click", async (event) => {
   }
   if (button.dataset.medAction === "edit-medicine") {
     const medicine = data.medicineCatalog.find((item) => item.id === button.dataset.medicineId);
-    if (!medicine) {
+    if (!medicine || !medicine.isActive) {
       showToast("That medicine record could not be found.", "error");
       return;
     }
@@ -468,7 +588,7 @@ viewRoot.addEventListener("click", async (event) => {
   }
   if (button.dataset.medAction === "edit-assignment") {
     const assignment = data.medications.find((item) => item.id === button.dataset.assignmentId);
-    if (!assignment) {
+    if (!assignment || !assignment.isActive) {
       showToast("That medication plan could not be found.", "error");
       return;
     }
@@ -476,53 +596,48 @@ viewRoot.addEventListener("click", async (event) => {
     return;
   }
 
-  try {
-    if (button.dataset.medAction === "delete-medicine") {
-      const medicine = data.medicineCatalog.find((item) => item.id === button.dataset.medicineId);
-      if (!medicine) {
-        showToast("That medicine record could not be found.", "error");
-        return;
-      }
-      const assignmentCount = data.medications.filter((item) => item.catalogId === medicine.id).length;
-      const confirmed = await confirmAction({
-        title: "Delete medicine from database?",
-        message: `Delete ${medicine.name}? ${assignmentCount ? `${assignmentCount} patient medication plan(s) and their linked dashboard delivery records will also be removed.` : "Any linked dashboard delivery records will also be removed."} Historical medication records will remain archived by name.`,
-        confirmLabel: "Delete medicine"
-      });
-      if (!confirmed) return;
-
-      const nextData = deleteMedicineRecord(data, medicine.id);
-      saveData(nextData);
-      data = nextData;
-      if (medicationState.filters.catalogId === medicine.id) medicationState.filters.catalogId = "all";
+  if (button.dataset.medAction === "deactivate-medicine") {
+    const medicine = data.medicineCatalog.find((item) => item.id === button.dataset.medicineId);
+    if (!medicine || !medicine.isActive) return;
+    const confirmed = await confirmAction({
+      title: "Deactivate medicine?",
+      message: `${medicine.name} will be marked inactive. Existing plans, history, and delivery records will be retained.`,
+      confirmLabel: "Deactivate medicine"
+    });
+    if (!confirmed) return;
+    button.disabled = true;
+    try {
+      const updatedMedicine = mapMedicine(await deactivateMedicine(medicine.id));
+      data.medicineCatalog = replaceRecord(data.medicineCatalog, updatedMedicine);
       renderView("medications");
-      showToast(`${medicine.name} was removed from the medicine database.`, "success");
-      return;
+      showToast(`${medicine.name} was deactivated.`, "success");
+    } catch (error) {
+      button.disabled = false;
+      showToast(error.message || "Medicine could not be deactivated.", "error");
     }
-    if (button.dataset.medAction === "delete-assignment") {
-      const assignment = data.medications.find((item) => item.id === button.dataset.assignmentId);
-      if (!assignment) {
-        showToast("That medication plan could not be found.", "error");
-        return;
-      }
-      const medicine = data.medicineCatalog.find((item) => item.id === assignment.catalogId);
-      const patient = data.patients.find((item) => item.id === assignment.patientId);
-      const confirmed = await confirmAction({
-        title: "Delete medication plan?",
-        message: `Remove ${medicine?.name ?? assignment.name} from ${patient?.name ?? "this patient"}? Linked dashboard delivery records will also be removed; previous medication history is retained.`,
-        confirmLabel: "Delete plan"
-      });
-      if (!confirmed) return;
-
-      const nextData = deleteMedicationAssignment(data, assignment.id);
-      saveData(nextData);
-      data = nextData;
+    return;
+  }
+  if (button.dataset.medAction === "deactivate-assignment") {
+    const assignment = data.medications.find((item) => item.id === button.dataset.assignmentId);
+    if (!assignment || !assignment.isActive) return;
+    const medicine = data.medicineCatalog.find((item) => item.id === assignment.catalogId);
+    const patient = data.patients.find((item) => item.id === assignment.patientId);
+    const confirmed = await confirmAction({
+      title: "Deactivate medication plan?",
+      message: `The plan for ${medicine?.name ?? "this medicine"} and ${patient?.name ?? "this patient"} will be marked inactive. Existing history and delivery records will be retained.`,
+      confirmLabel: "Deactivate plan"
+    });
+    if (!confirmed) return;
+    button.disabled = true;
+    try {
+      const updatedPlan = mapMedicationPlan(await deactivateMedicationPlan(assignment.id));
+      data.medications = replaceRecord(data.medications, updatedPlan);
       renderView("medications");
-      showToast("Medication plan was removed.", "success");
+      showToast("Medication plan was deactivated.", "success");
+    } catch (error) {
+      button.disabled = false;
+      showToast(error.message || "Medication plan could not be deactivated.", "error");
     }
-  } catch (error) {
-    console.error("Unable to delete medication data.", error);
-    showToast(error.message || "Medication data could not be deleted. Please try again.", "error");
   }
 });
 
@@ -536,23 +651,62 @@ viewRoot.addEventListener("input", (event) => {
   const section = searchFields[event.target.id];
   if (!section) return;
   medicationState.search[section] = event.target.value;
-  updateMedicationLists(viewRoot, data, medicationState);
+  updateMedicationLists(viewRoot, data, medicationState, currentUser.role);
 });
 
-viewRoot.addEventListener("change", (event) => {
+viewRoot.addEventListener("input", (event) => {
+  if (currentView !== "history" || event.target.id !== "delivery-search") return;
+  deliveryState.search = event.target.value;
+  updateDeliveryList(viewRoot, data, deliveryState, currentUser.role);
+});
+
+viewRoot.addEventListener("change", async (event) => {
+  if (currentView === "medications" && event.target.matches("[data-event-plan-select]")) {
+    updateMedicationEventScheduleOptions(viewRoot, data, event.target.value);
+    return;
+  }
+  if (currentView === "history" && event.target.matches("[data-delivery-status]")) {
+    if (!canManageRecords()) return;
+    const select = event.target;
+    const delivery = data.deliveries.find((item) => item.id === select.dataset.deliveryId);
+    if (!delivery) return;
+    const previousStatus = delivery.status;
+    select.disabled = true;
+    try {
+      const updatedDelivery = mapDelivery(await updateDeliveryStatus(delivery.id, select.value));
+      data.deliveries = replaceRecord(data.deliveries, updatedDelivery);
+      updateDeliveryList(viewRoot, data, deliveryState, currentUser.role);
+      showToast(`Delivery record status was updated to ${updatedDelivery.status}. This is not a physical delivery confirmation.`, "success");
+    } catch (error) {
+      select.value = previousStatus;
+      select.disabled = false;
+      showToast(error.message || "Delivery status could not be updated.", "error");
+    }
+    return;
+  }
+  if (currentView === "history" && event.target.id === "delivery-status-filter") {
+    deliveryState.status = event.target.value;
+    updateDeliveryList(viewRoot, data, deliveryState, currentUser.role);
+    return;
+  }
+
   if (currentView !== "medications") return;
   if (event.target.matches("[data-event-status]")) {
+    if (!canManageRecords()) return;
+    const select = event.target;
+    const medicationEvent = data.medicationEvents.find((item) => item.id === select.dataset.eventId);
+    if (!medicationEvent) return;
+    const previousStatus = medicationEvent.status;
+    select.disabled = true;
     try {
-      const eventId = event.target.dataset.eventId;
-      const status = event.target.value;
-      const nextData = updateMedicationEventStatus(data, eventId, status);
-      saveData(nextData);
-      data = nextData;
-      updateMedicationLists(viewRoot, data, medicationState);
-      showToast(`Medication status saved as ${status} (manual record).`, "success");
+      const updatedEvent = mapMedicationEvent(await updateMedicationEventStatus(medicationEvent.id, select.value));
+      data.medicationEvents = replaceRecord(data.medicationEvents, updatedEvent);
+      updateMedicationLists(viewRoot, data, medicationState, currentUser.role);
+      showToast(`Medication event status was updated to ${updatedEvent.status}. No robot confirmation was recorded.`, "success");
     } catch (error) {
-      console.error("Unable to update medication history status.", error);
-      showToast(error.message || "Medication status could not be updated.", "error");
+      select.value = previousStatus;
+      select.disabled = false;
+      showToast(error.message || "Medication history status could not be updated.", "error");
     }
     return;
   }
@@ -565,28 +719,56 @@ viewRoot.addEventListener("change", (event) => {
     "history-status-filter": ["status", "history"]
   };
   const filter = filters[event.target.id];
-  if (!filter) return;
-  medicationState.filters[filter[0]] = event.target.value;
-  updateMedicationLists(viewRoot, data, medicationState);
+  if (filter) {
+    medicationState.filters[filter[0]] = event.target.value;
+    updateMedicationLists(viewRoot, data, medicationState, currentUser.role);
+    return;
+  }
 });
 
-viewRoot.addEventListener("submit", (event) => {
-  if (currentView !== "medications") return;
+viewRoot.addEventListener("submit", async (event) => {
+  if (currentView !== "medications" || !canManageRecords() ||
+      event.target.dataset.busy === "true") return;
+  if (event.target.id === "medication-event-form") {
+    event.preventDefault();
+    if (!event.target.reportValidity()) return;
+    const form = event.target;
+    try {
+      const payload = readMedicationEventForm(form, data);
+      setFormBusy(form, true, "Recording…");
+      const response = await createMedicationEvent(payload);
+      const medicationEvent = mapMedicationEvent(response);
+      data.medicationEvents = replaceRecord(data.medicationEvents, medicationEvent);
+      medicationState.tab = "history";
+      renderView("medications");
+      showToast("Medication event was recorded as Scheduled. No administration or robot delivery was confirmed.", "success");
+    } catch (error) {
+      showToast(error.message || "Medication event could not be recorded.", "error");
+    } finally {
+      setFormBusy(form, false);
+    }
+    return;
+  }
   if (event.target.id === "medicine-form") {
     event.preventDefault();
     if (!event.target.reportValidity()) return;
+    const form = event.target;
+    const medicineId = viewRoot.querySelector("#medicine-dialog").dataset.medicineId || null;
     try {
-      const medicineId = viewRoot.querySelector("#medicine-dialog").dataset.medicineId || null;
-      const nextData = createMedicineRecord(event.target, data, medicineId);
-      const medicine = nextData.medicineCatalog.find((item) => item.id === (medicineId || nextData.medicineCatalog[nextData.medicineCatalog.length - 1].id));
-      saveData(nextData);
-      data = nextData;
+      const payload = readMedicineForm(form, data, medicineId);
+      setFormBusy(form, true, "Saving…");
+      const response = medicineId
+        ? await updateMedicine(medicineId, payload)
+        : await createMedicine(payload);
+      const medicine = mapMedicine(response);
+      data.medicineCatalog = replaceRecord(data.medicineCatalog, medicine);
       medicationState.tab = "catalog";
       renderView("medications");
       showToast(medicineId ? `${medicine.name} was updated.` : `${medicine.name} was added to the medicine database.`, "success");
     } catch (error) {
-      console.error("Unable to save medicine record.", error);
       showToast(error.message || "Medicine record could not be saved.", "error");
+    } finally {
+      setFormBusy(form, false);
     }
     return;
   }
@@ -594,27 +776,72 @@ viewRoot.addEventListener("submit", (event) => {
   if (event.target.id === "assignment-form") {
     event.preventDefault();
     if (!event.target.reportValidity()) return;
+    const form = event.target;
+    const planId = viewRoot.querySelector("#assignment-dialog").dataset.assignmentId || null;
     try {
-      const assignmentId = viewRoot.querySelector("#assignment-dialog").dataset.assignmentId || null;
-      const nextData = createMedicationAssignment(event.target, data, assignmentId);
-      const assignment = nextData.medications.find((item) => item.id === (assignmentId || nextData.medications[nextData.medications.length - 1].id));
-      saveData(nextData);
-      data = nextData;
+      const payload = readMedicationPlanForm(form, data);
+      setFormBusy(form, true, "Saving…");
+      const response = planId
+        ? await updateMedicationPlan(planId, payload)
+        : await createMedicationPlan(payload);
+      data.medications = replaceRecord(data.medications, mapMedicationPlan(response));
       medicationState.tab = "assignments";
       renderView("medications");
-      showToast(assignmentId ? `${assignment.name} medication plan was updated.` : `${assignment.name} was assigned to a patient.`, "success");
+      showToast(planId ? "Medication plan was updated." : "Medication plan was saved.", "success");
     } catch (error) {
-      console.error("Unable to save medication plan.", error);
       showToast(error.message || "Medication plan could not be saved.", "error");
+    } finally {
+      setFormBusy(form, false);
     }
   }
 });
 
-document.querySelector("#refresh-dashboard").addEventListener("click", () => {
-  if (currentView !== "dashboard") renderView("dashboard");
-  else {
-    viewRoot.innerHTML = renderDashboard(data);
-    showToast("Dashboard overview is up to date.", "success");
+viewRoot.addEventListener("submit", async (event) => {
+  if (currentView !== "history" || event.target.id !== "delivery-form") return;
+  event.preventDefault();
+  if (!canManageRecords() || event.target.dataset.busy === "true" ||
+      !event.target.reportValidity()) return;
+  const form = event.target;
+  try {
+    const payload = readDeliveryForm(form, data);
+    setFormBusy(form, true, "Saving…");
+    const response = await createDelivery(payload);
+    const delivery = mapDelivery(response);
+    data.deliveries = replaceRecord(data.deliveries, delivery);
+    renderView("history");
+    showToast("Scheduled delivery record was created. No robot was dispatched.", "success");
+  } catch (error) {
+    showToast(error.message || "Delivery record could not be created.", "error");
+  } finally {
+    setFormBusy(form, false);
+  }
+});
+
+viewRoot.addEventListener("change", (event) => {
+  if (currentView !== "history" || !event.target.matches("[data-delivery-event-select]")) return;
+  updateDeliveryTime(
+    viewRoot.querySelector("#delivery-form"),
+    data,
+    event.target.value
+  );
+});
+
+refreshButton.addEventListener("click", async () => {
+  if (refreshButton.disabled) return;
+  const idleNodes = [...refreshButton.childNodes].map((node) => node.cloneNode(true));
+  refreshButton.disabled = true;
+  refreshButton.setAttribute("aria-busy", "true");
+  refreshButton.textContent = "Refreshing…";
+  try {
+    data = await loadCareData(currentUser.role);
+    renderView(currentView);
+    showToast("Shared records were refreshed.", "success");
+  } catch (error) {
+    showToast(error.message || "Shared records could not be refreshed.", "error");
+  } finally {
+    refreshButton.replaceChildren(...idleNodes);
+    refreshButton.disabled = false;
+    refreshButton.removeAttribute("aria-busy");
   }
 });
 

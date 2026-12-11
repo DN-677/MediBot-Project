@@ -27,18 +27,24 @@ function matchingPatients(data, state) {
     const matchesStatus = state.medicationStatus === "all" || patient.medicationStatus === state.medicationStatus;
     const searchable = [
       patient.id,
+      patient.legacyId,
       patient.name,
       patient.age,
       patient.room,
       patient.bedNumber,
       patient.station,
-      patient.medicationStatus
+      patient.medicationStatus,
+      patient.isActive ? "active" : "inactive"
     ].join(" ").toLocaleLowerCase();
     return matchesStatus && (!query || searchable.includes(query));
   });
 }
 
-export function renderPatientList(data, state) {
+function patientDisplayId(patient) {
+  return patient.legacyId || patient.id.slice(0, 8).toUpperCase();
+}
+
+export function renderPatientList(data, state, role) {
   const patients = matchingPatients(data, state);
   if (!patients.length) {
     return `<div class="patient-empty-state">
@@ -48,6 +54,7 @@ export function renderPatientList(data, state) {
     </div>`;
   }
 
+  const canManage = role === "administrator" || role === "healthcare_worker";
   return `<div class="patient-table-scroll">
     <table class="patient-table">
       <thead><tr>
@@ -61,20 +68,20 @@ export function renderPatientList(data, state) {
         <th scope="col"><span class="visually-hidden">Actions</span></th>
       </tr></thead>
       <tbody>${patients.map((patient) => `<tr>
-        <td><span class="patient-id">${escapeHtml(patient.id)}</span></td>
-        <td><span class="patient-name-cell"><span class="patient-avatar" aria-hidden="true">${escapeHtml(getInitials(patient.name))}</span><span>${escapeHtml(patient.name)}</span></span></td>
+        <td><span class="patient-id" title="${escapeHtml(patient.id)}">${escapeHtml(patientDisplayId(patient))}</span></td>
+        <td><span class="patient-name-cell"><span class="patient-avatar" aria-hidden="true">${escapeHtml(getInitials(patient.name))}</span><span>${escapeHtml(patient.name)}${patient.isActive ? "" : '<small class="patient-inactive-label">Inactive</small>'}</span></span></td>
         <td>${escapeHtml(patient.age)} <span class="patient-years">yrs</span></td>
         <td>${escapeHtml(patient.room)}</td>
         <td>${escapeHtml(patient.bedNumber)}</td>
         <td>${escapeHtml(patient.station)}</td>
         <td><span class="patient-status ${medicationStatusClass(patient.medicationStatus)}">${escapeHtml(patient.medicationStatus)}</span></td>
         <td><div class="patient-row-actions">
-          <button class="patient-action-button" type="button" data-patient-action="edit" data-patient-id="${escapeHtml(patient.id)}" aria-label="Edit ${escapeHtml(patient.name)}">
+          ${canManage && patient.isActive ? `<button class="patient-action-button" type="button" data-patient-action="edit" data-patient-id="${escapeHtml(patient.id)}" aria-label="Edit ${escapeHtml(patient.name)}">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 5 5 5M4 20l4.2-.8L19 8.4a2.1 2.1 0 0 0-3-3L5.2 16.2 4 20Z"/></svg>
           </button>
-          <button class="patient-action-button patient-delete-button" type="button" data-patient-action="delete" data-patient-id="${escapeHtml(patient.id)}" aria-label="Delete ${escapeHtml(patient.name)}">
+          <button class="patient-action-button patient-delete-button" type="button" data-patient-action="deactivate" data-patient-id="${escapeHtml(patient.id)}" aria-label="Deactivate ${escapeHtml(patient.name)}">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16m-10 4v6m4-6v6M6 7l1 14h10l1-14M9 7V4h6v3"/></svg>
-          </button>
+          </button>` : ""}
         </div></td>
       </tr>`).join("")}</tbody>
     </table>
@@ -108,7 +115,7 @@ function patientFormDialog() {
           </select>
         </label>
       </div>
-      <p class="patient-form-note"><span aria-hidden="true">*</span> Required fields. Patient IDs are assigned automatically.</p>
+      <p class="patient-form-note"><span aria-hidden="true">*</span> Required fields. Patient record IDs are assigned by the backend.</p>
       <div class="patient-form-actions">
         <button class="button button-secondary" type="button" data-close-patient-dialog>Cancel</button>
         <button class="button button-primary" type="submit" id="patient-submit-button">Add patient</button>
@@ -117,15 +124,16 @@ function patientFormDialog() {
   </dialog>`;
 }
 
-export function renderPatientManagement(data, state) {
+export function renderPatientManagement(data, state, role) {
   const count = data.patients.length;
+  const canManage = role === "administrator" || role === "healthcare_worker";
   return `<section class="patient-module" aria-labelledby="patient-module-title">
     <div class="patient-module-heading">
-      <div><h2 id="patient-module-title">Patient directory</h2><p>Manage resident profiles and assigned delivery stations.</p></div>
-      <button class="button button-primary" type="button" data-patient-action="add">
+      <div><h2 id="patient-module-title">Patient directory</h2><p>${canManage ? "Manage resident profiles and assigned delivery stations." : "Browse resident profiles and assigned delivery stations."}</p></div>
+      ${canManage ? `<button class="button button-primary" type="button" data-patient-action="add">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
         Add patient
-      </button>
+      </button>` : ""}
     </div>
     <section class="patient-directory panel" aria-label="Registered patients">
       <div class="patient-directory-toolbar">
@@ -147,19 +155,19 @@ export function renderPatientManagement(data, state) {
         </div>
       </div>
       <div class="patient-list-meta" id="patient-list-meta" aria-live="polite"></div>
-      <div id="patient-list-region">${renderPatientList(data, state)}</div>
+      <div id="patient-list-region">${renderPatientList(data, state, role)}</div>
     </section>
-    ${patientFormDialog()}
+    ${canManage ? patientFormDialog() : ""}
   </section>`;
 }
 
-export function updatePatientList(root, data, state) {
+export function updatePatientList(root, data, state, role) {
   const listRegion = root.querySelector("#patient-list-region");
   const meta = root.querySelector("#patient-list-meta");
   if (!listRegion || !meta) return;
   const filteredCount = matchingPatients(data, state).length;
   meta.textContent = `Showing ${filteredCount} of ${data.patients.length} patients`;
-  listRegion.innerHTML = renderPatientList(data, state);
+  listRegion.innerHTML = renderPatientList(data, state, role);
 }
 
 export function openPatientForm(root, patient = null) {
@@ -187,7 +195,7 @@ export function openPatientForm(root, patient = null) {
   dialog.showModal();
 }
 
-export function createPatientRecord(form, data, patientId = null) {
+export function readPatientForm(form) {
   const values = new FormData(form);
   const name = String(values.get("name") ?? "").trim();
   const age = Number(values.get("age"));
@@ -202,50 +210,12 @@ export function createPatientRecord(form, data, patientId = null) {
     throw new Error("Please complete all fields with valid patient details.");
   }
 
-  const existingPatient = patientId ? data.patients.find((patient) => patient.id === patientId) : null;
-  if (patientId && !existingPatient) throw new Error("This patient record could not be found.");
-
-  let id = patientId;
-  if (!id) {
-    const existingIds = new Set(data.patients.map((patient) => patient.id));
-    const highestId = data.patients.reduce((highest, patient) => {
-      const match = /^p-(\d+)$/i.exec(patient.id);
-      return match ? Math.max(highest, Number(match[1])) : highest;
-    }, 1000);
-    let nextId = highestId + 1;
-    id = `p-${String(nextId).padStart(4, "0")}`;
-    while (existingIds.has(id)) {
-      nextId += 1;
-      id = `p-${String(nextId).padStart(4, "0")}`;
-    }
-  }
-
-  const patient = {
-    ...existingPatient,
-    id,
+  return {
     name,
     age,
     room,
-    bedNumber,
+    bed_number: bedNumber,
     station,
-    medicationStatus,
-    initials: getInitials(name),
-    status: existingPatient?.status ?? "Active"
-  };
-  const patients = existingPatient
-    ? data.patients.map((item) => item.id === patientId ? patient : item)
-    : [patient, ...data.patients];
-  return { ...data, patients };
-}
-
-export function removePatient(data, patientId) {
-  const medicationsToRemove = new Set(data.medications
-    .filter((medication) => medication.patientId === patientId)
-    .map((medication) => medication.id));
-  return {
-    ...data,
-    patients: data.patients.filter((patient) => patient.id !== patientId),
-    medications: data.medications.filter((medication) => medication.patientId !== patientId),
-    deliveries: data.deliveries.filter((delivery) => delivery.patientId !== patientId && !medicationsToRemove.has(delivery.medicationId))
+    medication_status: medicationStatus
   };
 }

@@ -8,7 +8,7 @@ const FAQ_CATEGORIES = [
       },
       {
         question: "Which parts of MediBot are available today?",
-        answer: "The web app currently provides a dashboard, patient and medication management, schedules, medication history, and this FAQ. Patient and medication information is stored in this browser's LocalStorage. Sign-in and administrator user management use the Flask backend. Physical robot integration is not implemented."
+        answer: "The web app provides a dashboard, patient and medication management, medication history, delivery records, and this FAQ. Patients, medicines, and medication plans use the shared Flask database; medication events and deliveries are read from that backend, and permitted status changes are saved there. Older browser demo data is preserved but is not automatically imported. Physical robot integration is not implemented."
       },
       {
         question: "Who can use the FAQ?",
@@ -38,7 +38,7 @@ const FAQ_CATEGORIES = [
     questions: [
       {
         question: "How do I add or update a patient profile?",
-        answer: "Open Patients and use Add patient or the edit action on a profile. The current frontend saves patient profiles in LocalStorage in this browser; they are not yet synchronized to the backend."
+        answer: "Administrators and Healthcare Workers can open Patients to add, edit, or deactivate profiles. Viewer accounts can browse and search profiles but cannot change them. Changes are saved to the shared backend for this care home."
       },
       {
         question: "How can I find a patient?",
@@ -63,7 +63,7 @@ const FAQ_CATEGORIES = [
       },
       {
         question: "Where are medicine and medication plan changes saved?",
-        answer: "In the current frontend, the medicine catalog, plans, and schedules are saved in this browser's LocalStorage. They are not yet synchronized with the backend database."
+        answer: "Medicine catalog entries, medication plans, and dose schedules are saved in the shared backend database. Administrators and Healthcare Workers can manage them; Viewers have read-only access."
       }
     ]
   },
@@ -72,7 +72,7 @@ const FAQ_CATEGORIES = [
     questions: [
       {
         question: "Does MediBot dispatch medicine deliveries automatically?",
-        answer: "No. Delivery entries and robot movement shown in the dashboard are demonstration data or simulations. The app does not currently dispatch or control physical deliveries."
+        answer: "No. MediBot does not currently dispatch or control physical deliveries. Delivery records shown in the app come from the shared backend, but they are care-team records and do not indicate that a robot was dispatched."
       },
       {
         question: "Do delivery statuses confirm that a robot delivered medicine?",
@@ -80,7 +80,7 @@ const FAQ_CATEGORIES = [
       },
       {
         question: "Are medication history statuses updated by a robot?",
-        answer: "No. Medication history status changes in the current frontend are manually recorded by a user. They are not automatically confirmed by robot hardware."
+        answer: "No. Permitted care-team members can record events from an active plan and manually update their statuses in the shared backend. A status such as “Delivered” is not a confirmation from robot hardware."
       }
     ]
   },
@@ -93,7 +93,7 @@ const FAQ_CATEGORIES = [
       },
       {
         question: "Why are my patient or medication changes missing on another device?",
-        answer: "Those records are currently saved in LocalStorage for this browser and site, so they do not sync across devices or browser profiles. Clearing this site's browser data can remove them."
+        answer: "New patient, medicine, and medication-plan changes are shared through the backend within the same care home. Older LocalStorage demo records were deliberately not imported; they remain in the original browser and are not visible to other users."
       },
       {
         question: "Why was I sent back to the login page?",

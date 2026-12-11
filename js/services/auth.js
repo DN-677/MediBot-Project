@@ -1,61 +1,10 @@
-import { API_BASE_URL } from "./api-config.js";
-
-class ApiError extends Error {
-  constructor(message, status) {
-    super(message);
-    this.name = "ApiError";
-    this.status = status;
-  }
-}
-
-async function request(path, options = {}) {
-  let response;
-  try {
-    response = await fetch(`${API_BASE_URL}${path}`, {
-      ...options,
-      credentials: "include",
-      headers: options.headers || {}
-    });
-  } catch (error) {
-    if (error instanceof TypeError) {
-      throw new Error(
-        "MediBot could not reach the API. Check the backend address, that Flask is running, and the CORS origin setting."
-      );
-    }
-    throw error;
-  }
-
-  const responseText = await response.text();
-  let payload = {};
-  if (responseText) {
-    try {
-      payload = JSON.parse(responseText);
-    } catch {
-      throw new Error("The MediBot server returned an unreadable response.");
-    }
-  }
-
-  if (!response.ok) {
-    const message = payload.error || `The request failed with status ${response.status}.`;
-    throw new ApiError(message, response.status);
-  }
-  return payload;
-}
-
-async function csrfHeaders() {
-  const payload = await request("/api/auth/csrf");
-  if (typeof payload.csrf_token !== "string" || !payload.csrf_token) {
-    throw new Error("The server did not provide a CSRF token.");
-  }
-  return {
-    "Content-Type": "application/json",
-    "X-CSRFToken": payload.csrf_token
-  };
-}
+import { apiRequest } from "./api.js";
 
 export async function getCurrentUser() {
   try {
-    const payload = await request("/api/auth/me");
+    const payload = await apiRequest("/api/auth/me", {
+      redirectOnUnauthorized: false
+    });
     if (!payload.user || typeof payload.user.id !== "string") {
       throw new Error("The server returned an invalid user profile.");
     }
@@ -67,11 +16,10 @@ export async function getCurrentUser() {
 }
 
 export async function logIn(email, password) {
-  const headers = await csrfHeaders();
-  const payload = await request("/api/auth/login", {
+  const payload = await apiRequest("/api/auth/login", {
     method: "POST",
-    headers,
-    body: JSON.stringify({ email, password })
+    body: { email, password },
+    redirectOnUnauthorized: false
   });
   if (!payload.user || typeof payload.user.id !== "string") {
     throw new Error("The server returned an invalid user profile.");
@@ -80,14 +28,11 @@ export async function logIn(email, password) {
 }
 
 export async function logOut() {
-  return request("/api/auth/logout", {
-    method: "POST",
-    headers: await csrfHeaders()
-  });
+  return apiRequest("/api/auth/logout", { method: "POST" });
 }
 
 export async function listUsers() {
-  const payload = await request("/api/users");
+  const payload = await apiRequest("/api/users");
   if (!Array.isArray(payload.users)) {
     throw new Error("The server returned an invalid user list.");
   }
@@ -95,24 +40,21 @@ export async function listUsers() {
 }
 
 export async function createUser(user) {
-  return request("/api/users", {
+  return apiRequest("/api/users", {
     method: "POST",
-    headers: await csrfHeaders(),
-    body: JSON.stringify(user)
+    body: user
   });
 }
 
 export async function changeUserRole(userId, role) {
-  return request(`/api/users/${encodeURIComponent(userId)}/role`, {
+  return apiRequest(`/api/users/${encodeURIComponent(userId)}/role`, {
     method: "PATCH",
-    headers: await csrfHeaders(),
-    body: JSON.stringify({ role })
+    body: { role }
   });
 }
 
 export async function deactivateUser(userId) {
-  return request(`/api/users/${encodeURIComponent(userId)}/deactivate`, {
-    method: "POST",
-    headers: await csrfHeaders()
+  return apiRequest(`/api/users/${encodeURIComponent(userId)}/deactivate`, {
+    method: "POST"
   });
 }

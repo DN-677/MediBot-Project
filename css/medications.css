@@ -1,5 +1,7 @@
 .medication-module { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: 18px; }
 .medication-module > #medication-tab-content { min-width: 0; }
+.medication-demo-notice { padding: 11px 14px; color: #805c1a; background: #fff8e9; border: 1px solid #f5e6c6; border-radius: 9px; font-size: 10px; line-height: 1.5; }
+.medication-demo-notice strong { color: #704d12; }
 .medication-module-heading { display: flex; align-items: flex-end; justify-content: space-between; gap: 18px; }
 .medication-module-heading h2 { margin: 0 0 6px; color: #25334b; font: 700 20px "Manrope", sans-serif; letter-spacing: -.3px; }
 .medication-module-heading p { max-width: 690px; margin: 0; color: #8995a8; font-size: 11px; line-height: 1.55; }
@@ -61,6 +63,8 @@
 .medication-status-pending { color: #a96a11; background: #fff4e1; }
 .medication-status-delivered { color: #20865f; background: #eaf7f0; }
 .medication-status-missed { color: #b43e3e; background: #fff0f0; }
+.medication-status-in-progress { color: #a96a11; background: #fff4e1; }
+.medication-status-completed { color: #20865f; background: #eaf7f0; }
 .medication-dialog { width: min(590px, calc(100vw - 30px)); max-height: min(90vh, 820px); overflow-y: auto; padding: 0; color: #17233b; background: #fff; border: 0; border-radius: 14px; box-shadow: 0 22px 70px rgb(23 35 59 / 22%); }
 .medication-dialog::backdrop { background: rgb(25 38 60 / 35%); backdrop-filter: blur(2px); }
 .medication-form { padding: 24px; }

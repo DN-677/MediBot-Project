@@ -4,6 +4,7 @@ import click
 from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 
+from .demo_seed import DEMO_NOTICE, seed_homely_demo_data
 from .extensions import db
 from .models import CareHome, User
 
@@ -11,6 +12,20 @@ _EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
 def register_cli_commands(app):
+    @app.cli.command("seed-demo-data")
+    def seed_demo_data():
+        counts = seed_homely_demo_data()
+        click.echo(
+            "Seed operation completed for the existing Homely care home; "
+            "existing records were not modified."
+        )
+        summary = ", ".join(
+            f"{count} {record_type.replace('_', ' ')}"
+            for record_type, count in counts.items()
+        )
+        click.echo(summary)
+        click.echo(DEMO_NOTICE)
+
     @app.cli.command("create-initial-admin")
     def create_initial_admin():
         home_name = click.prompt("Care home name").strip()

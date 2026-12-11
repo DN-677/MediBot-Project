@@ -117,7 +117,17 @@ def create_app(config_object=None):
 
     @app.after_request
     def disable_sensitive_response_caching(response):
-        if request.path.startswith(("/api/auth/", "/api/users")):
+        if request.path.startswith(
+            (
+                "/api/auth/",
+                "/api/users",
+                "/api/patients",
+                "/api/medicines",
+                "/api/medication-plans",
+                "/api/medication-events",
+                "/api/deliveries",
+            )
+        ):
             response.headers["Cache-Control"] = "no-store"
         return response
 
