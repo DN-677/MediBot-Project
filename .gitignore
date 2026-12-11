@@ -5,9 +5,25 @@
 
 # Dependencies
 node_modules/
+.venv/
+venv/
+env/
 
 # Logs
 *.log
+
+# Python-generated files
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Local databases and Flask instance data
+*.db
+*.sqlite
+*.sqlite3
+backend/instance/
 
 # Operating system files
 .DS_Store
