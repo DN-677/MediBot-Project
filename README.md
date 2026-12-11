@@ -58,7 +58,7 @@ python -m http.server 8000 --bind 127.0.0.1
 
 Open `http://127.0.0.1:8000/login.html`. The frontend API URL is configured in `js/services/api-config.js`; its local default is `http://127.0.0.1:5000`. Keep the hostname consistent between frontend and API. The development config allows `http://127.0.0.1:8000` by default; `backend/.env` can override it.
 
-The authentication API provides `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me`, and `GET /api/auth/csrf`. Browser requests must include credentials. Before a state-changing request, fetch a CSRF token from `/api/auth/csrf` and send it in the `X-CSRFToken` header. Successful login rotates the session contents and invalidates the previous CSRF token, so fetch a new token after login. Production cookies use `SameSite=None; Secure`; some browsers may block third-party cookies when GitHub Pages and the API use unrelated domains.
+The authentication API provides `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me`, and `GET /api/auth/csrf`. Browser requests must include credentials. Before a state-changing request, fetch a CSRF token from `/api/auth/csrf` and send it in the `X-CSRFToken` header. Successful login rotates the session contents and invalidates the previous CSRF token, so fetch a new token after login. Production cookies use `SameSite=None; Secure`. The single-origin Render deployment avoids cross-site cookies; when hosting the frontend separately, browser third-party-cookie restrictions may prevent sessions.
 
 Role checks are enforced by reusable backend permission decorators. Administrators can manage same-home user accounts; healthcare workers can manage care records but not accounts; viewers have read-only permissions. The administrator-only User Management view uses `GET/POST /api/users`, `PATCH /api/users/<id>/role`, and `POST /api/users/<id>/deactivate`. Login attempts are limited to five per minute per normalized email; production stores limits in shared Redis.
 
@@ -74,6 +74,45 @@ python -m flask --app wsgi create-initial-admin
 The command prompts for the care-home name and slug, administrator name and email, and a password (hidden input with confirmation). It creates the care home if necessary, hashes the password, and refuses to run once any user account exists. There is no public registration endpoint. Run the initial migration before using this setup command.
 
 For production, set `APP_ENV=production` and provide `DATABASE_URL`, a random `SECRET_KEY` of at least 32 characters, `CORS_ALLOWED_ORIGINS` containing only HTTPS frontend origins, and `RATELIMIT_STORAGE_URI` pointing to a shared Redis service (`redis://` or `rediss://`). Production startup fails if these authentication security settings are missing. Never commit secrets, credentials, or real patient information.
+
+## Temporary Render deployment
+
+One Render Web Service can serve both the frontend and Flask API from the same origin. Flask serves only `/`, `/index.html`, `/login.html`, files under `/css/` ending in `.css`, and files under `/js/` ending in `.js`. Backend source, instance data, migrations, and other root files are not included in those static routes.
+
+Configure the Render Web Service with the repository root as its root directory and these commands:
+
+**Build command**
+
+```sh
+pip install -r backend/requirements.txt
+```
+
+**Start command**
+
+```sh
+cd backend && flask --app wsgi db upgrade && exec gunicorn --bind 0.0.0.0:$PORT wsgi:app
+```
+
+The start command applies migrations before Gunicorn starts. It does not create an administrator, care home, or demo data.
+
+Set these Render environment variables:
+
+- `APP_ENV=production`
+- `DATABASE_URL` to the Render PostgreSQL connection URL. Use a persistent PostgreSQL database; the web service filesystem is not a durable database.
+- `SECRET_KEY` to a randomly generated secret of at least 32 characters.
+- `CORS_ALLOWED_ORIGINS` to the exact HTTPS service origin, such as `https://your-service-name.onrender.com`; use comma-separated exact HTTPS origins only if additional domains are intentionally enabled. Never use `*`.
+- `RATELIMIT_STORAGE_URI` to a shared Redis-compatible `redis://` or `rediss://` URL. Production startup rejects memory-backed rate limiting.
+
+Render supplies `PORT`; do not hardcode it. The frontend automatically uses a relative same-origin API URL when served from a non-local hostname. Localhost and `127.0.0.1` continue to use port 5000. Same-origin mutating requests still require CSRF tokens, and the exact hosted origin must remain in `CORS_ALLOWED_ORIGINS`.
+
+The hosted PostgreSQL database is separate from local SQLite; local accounts and data are not copied automatically. After the first successful deployment has applied migrations, use the Render Shell to provision an administrator only if the hosted database is genuinely empty:
+
+```sh
+cd backend
+flask --app wsgi create-initial-admin
+```
+
+The interactive command refuses to proceed if any user already exists, hashes the password, and reuses a care home with the entered slug. It creates a care home only when that slug is absent. Do not run it against a hosted database that already has an administrator. The command is not part of the build or start command. Demo seeding is also separate and is never performed during deployment.
 
 ## Data and privacy
 

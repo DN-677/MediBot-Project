@@ -1,2 +1,7 @@
-// Update this URL when the Flask API is hosted somewhere other than local development.
-export const API_BASE_URL = "http://127.0.0.1:5000".replace(/\/+$/, "");
+const LOCAL_HOSTNAMES = new Set(["127.0.0.1", "localhost"]);
+
+export function getApiBaseUrl(hostname) {
+  return LOCAL_HOSTNAMES.has(hostname) ? `http://${hostname}:5000` : "";
+}
+
+export const API_BASE_URL = getApiBaseUrl(window.location.hostname);

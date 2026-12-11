@@ -1,8 +1,9 @@
 import os
 import secrets
+from pathlib import Path
 from urllib.parse import urlsplit
 
-from flask import Flask, jsonify, request
+from flask import Flask, abort, jsonify, request, send_from_directory
 from flask_cors import CORS
 from flask_wtf.csrf import CSRFError
 from werkzeug.exceptions import TooManyRequests
@@ -17,9 +18,11 @@ from . import models
 from .auth import auth_blueprint, users_blueprint
 from .cli import register_cli_commands
 
+_FRONTEND_ROOT = Path(__file__).resolve().parents[2]
+
 
 def create_app(config_object=None):
-    app = Flask(__name__, instance_relative_config=True)
+    app = Flask(__name__, instance_relative_config=True, static_folder=None)
     os.makedirs(app.instance_path, exist_ok=True)
 
     if config_object is None or isinstance(config_object, str):
@@ -143,9 +146,39 @@ def create_app(config_object=None):
     with app.app_context():
         enable_sqlite_foreign_keys(db.engine)
     migrate.init_app(app, db)
+
+    @app.get("/")
+    @app.get("/index.html")
+    def serve_frontend_index():
+        return send_from_directory(_FRONTEND_ROOT, "index.html")
+
+    @app.get("/login.html")
+    def serve_frontend_login():
+        return send_from_directory(_FRONTEND_ROOT, "login.html")
+
+    @app.get("/css/<path:filename>")
+    def serve_frontend_css(filename):
+        if not _is_frontend_asset(filename, ".css"):
+            abort(404)
+        return send_from_directory(_FRONTEND_ROOT / "css", filename)
+
+    @app.get("/js/<path:filename>")
+    def serve_frontend_javascript(filename):
+        if not _is_frontend_asset(filename, ".js"):
+            abort(404)
+        return send_from_directory(_FRONTEND_ROOT / "js", filename)
+
     app.register_blueprint(api_blueprint, url_prefix="/api")
     app.register_blueprint(auth_blueprint, url_prefix="/api/auth")
     app.register_blueprint(users_blueprint, url_prefix="/api/users")
     register_cli_commands(app)
 
     return app
+
+
+def _is_frontend_asset(filename, extension):
+    normalized_parts = filename.replace("\\", "/").split("/")
+    return (
+        filename.lower().endswith(extension)
+        and all(part and not part.startswith(".") for part in normalized_parts)
+    )
